@@ -1,6 +1,6 @@
 /* ==========================================================
-   FitTrack · 训练日记（第一版）
-   纯前端、零依赖；数据存 localStorage
+   健身日记 · 第二版
+   首页是「每周打卡」，其次才是这天做了什么
    ========================================================== */
 (function () {
   'use strict';
@@ -9,34 +9,37 @@
   var $ = function (s, r) { return (r || document).querySelector(s); };
   var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
 
-  /* ---------------- 基础工具 ---------------- */
+  /* ---------------- 工具 ---------------- */
   function pad(n) { return n < 10 ? '0' + n : '' + n; }
   function ymd(d) { return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
   function today() { return ymd(new Date()); }
   function parseYmd(s) { var p = s.split('-'); return new Date(+p[0], +p[1] - 1, +p[2]); }
   function addDays(s, n) { var d = parseYmd(s); d.setDate(d.getDate() + n); return ymd(d); }
-  function uid() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 7); }
-  function num(v, d) { var n = parseFloat(v); return isFinite(n) ? n : (d || 0); }
-  function clamp(v, a, b) { return Math.min(b, Math.max(a, v)); }
+  function uid() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 6); }
+  function num(v, d) { var n = parseFloat(v); return isFinite(n) ? n : (d === undefined ? 0 : d); }
   function round(v) { return Math.round(v); }
-
+  function mondayOf(dateStr) {
+    var d = parseYmd(dateStr);
+    var wd = (d.getDay() + 6) % 7;
+    d.setDate(d.getDate() - wd);
+    return ymd(d);
+  }
   var WEEK_CN = ['日', '一', '二', '三', '四', '五', '六'];
-
   function friendlyDate(s) {
     var t = today();
     if (s === t) return '今天';
     if (s === addDays(t, -1)) return '昨天';
-    if (s === addDays(t, -2)) return '前天';
     var d = parseYmd(s);
     return (d.getMonth() + 1) + '月' + d.getDate() + '日 周' + WEEK_CN[d.getDay()];
   }
 
   /* ---------------- 数据 ---------------- */
   var DEFAULT = {
-    v: 1,
+    v: 2,
     profile: { sex: 'male', age: 30, height: 175, weight: 70 },
     workouts: [],
-    weights: []
+    weights: [],
+    ui: {}
   };
 
   var state = load();
@@ -44,109 +47,100 @@
   function load() {
     try {
       var raw = localStorage.getItem(KEY);
-      if (!raw) return JSON.parse(JSON.stringify(DEFAULT));
+      if (!raw) return clone(DEFAULT);
       var s = JSON.parse(raw);
-      return {
-        v: 1,
+      var st = {
+        v: 2,
         profile: Object.assign({}, DEFAULT.profile, s.profile || {}),
-        workouts: Array.isArray(s.workouts) ? s.workouts : [],
-        weights: Array.isArray(s.weights) ? s.weights : []
+        workouts: Array.isArray(s.workouts) ? s.workouts.map(normalize) : [],
+        weights: Array.isArray(s.weights) ? s.weights : [],
+        ui: s.ui || {}
       };
-    } catch (e) {
-      return JSON.parse(JSON.stringify(DEFAULT));
-    }
+      return st;
+    } catch (e) { return clone(DEFAULT); }
   }
+
+  function normalize(w) {
+    if (w.type === 'strength' && !Array.isArray(w.moves)) {
+      w.moves = w.exercise ? [w.exercise] : [];
+    }
+    return w;
+  }
+
+  function clone(o) { return JSON.parse(JSON.stringify(o)); }
 
   function save() {
-    try {
-      localStorage.setItem(KEY, JSON.stringify(state));
-    } catch (e) {
-      toast('保存失败：浏览器存储不可用');
-    }
+    try { localStorage.setItem(KEY, JSON.stringify(state)); }
+    catch (e) { toast('保存失败：浏览器存储不可用'); }
   }
 
-  /* ---------------- 器械与公式 ---------------- */
+  function ui() {
+    state.ui = state.ui || {};
+    if (!state.ui.selDate) state.ui.selDate = today();
+    if (!state.ui.weekStart) state.ui.weekStart = mondayOf(state.ui.selDate);
+    return state.ui;
+  }
+
+  /* ---------------- 器械 / 动作 ---------------- */
   var MACHINES = {
     treadmill: { name: '跑步机', emoji: '🏃', met: 9.8, incline: true, speed: true, acsm: true },
     'incline-walk': { name: '坡度快走', emoji: '🚶', met: 6.0, incline: true, speed: true, acsm: true },
     elliptical: { name: '椭圆机', emoji: '🌀', met: 5.0 },
-    bike: { name: '动感单车', emoji: '🚴', met: 7.0 },
+    bike: { name: '单车', emoji: '🚴', met: 7.0 },
     rower: { name: '划船机', emoji: '🚣', met: 7.0 },
-    stair: { name: '爬楼机', emoji: '🪜', met: 9.0 },
-    other: { name: '其他有氧', emoji: '💪', met: 6.0 }
+    stair: { name: '爬楼机', emoji: '🪜', met: 9.0 }
   };
+  var MACHINE_ORDER = ['treadmill', 'incline-walk', 'elliptical', 'bike', 'rower', 'stair'];
+
+  var MOVES = ['卧推', '上斜卧推', '飞鸟', '推肩', '侧平举', '引体', '高位下拉', '坐姿划船',
+    '硬拉', '深蹲', '腿举', '腿弯举', '弯举', '三头下压', '卷腹', '其他'];
 
   var STRENGTH_MET = { light: 3.5, mid: 5.0, high: 6.0 };
-  var STRENGTH_NAME = { light: '轻', mid: '中', high: '高' };
+  var LEVEL_CN = { light: '轻', mid: '中', high: '高' };
 
-  var EXERCISES = ['深蹲', '硬拉', '卧推', '推举', '引体向上', '划船', '腿举', '腿弯举', '腿屈伸',
-    '箭步蹲', '臀桥', '侧平举', '弯举', '三头下压', '肩推', '俯卧撑', '卷腹', '平板支撑', '其他'];
+  var DURATIONS = [20, 30, 40, 45, 50, 60, 90];
 
+  /* ---------------- 计算 ---------------- */
   function bmr() {
     var p = state.profile;
-    var base = 10 * p.weight + 6.25 * p.height - 5 * p.age;
-    return base + (p.sex === 'male' ? 5 : -161);
+    return 10 * p.weight + 6.25 * p.height - 5 * p.age + (p.sex === 'male' ? 5 : -161);
   }
-  function tdee() {
-    // 训练人群按中等活动系数估算日常消耗
-    return bmr() * 1.55;
-  }
+  function tdee() { return bmr() * 1.55; }
   function bmi() {
     var p = state.profile;
     return p.height > 0 ? p.weight / Math.pow(p.height / 100, 2) : 0;
   }
-
-  /* ACSM 跑步机/坡度走：VO2(ml/kg/min) → kcal */
   function acsmKcal(speedKmh, inclinePct, minutes, kg) {
-    var v = speedKmh * 1000 / 60;          // m/min
-    var grade = inclinePct / 100;
-    var vo2 = v > 134
-      ? (0.2 * v + 0.9 * v * grade + 3.5)  // 跑步方程
-      : (0.1 * v + 1.8 * v * grade + 3.5); // 步行方程
+    var v = speedKmh * 1000 / 60, grade = inclinePct / 100;
+    var vo2 = v > 134 ? (0.2 * v + 0.9 * v * grade + 3.5) : (0.1 * v + 1.8 * v * grade + 3.5);
     return vo2 * kg / 1000 * 5 * minutes;
   }
-
-  /* MET 公式 */
-  function metKcal(met, minutes, kg) {
-    return met * 3.5 * kg / 200 * minutes;
-  }
-
-  /* Keytel 心率公式 */
+  function metKcal(met, minutes, kg) { return met * 3.5 * kg / 200 * minutes; }
   function keytelKcal(hr, minutes) {
-    var p = state.profile;
-    var perMin;
-    if (p.sex === 'male') {
-      perMin = (-55.0969 + 0.6309 * hr + 0.1988 * p.weight + 0.2017 * p.age) / 4.184;
-    } else {
-      perMin = (-20.4022 + 0.4472 * hr - 0.1263 * p.weight + 0.074 * p.age) / 4.184;
-    }
+    var p = state.profile, perMin;
+    if (p.sex === 'male') perMin = (-55.0969 + 0.6309 * hr + 0.1988 * p.weight + 0.2017 * p.age) / 4.184;
+    else perMin = (-20.4022 + 0.4472 * hr - 0.1263 * p.weight + 0.074 * p.age) / 4.184;
     return Math.max(0, perMin * minutes);
   }
-
-  /* 计算一条训练的主消耗 */
   function estimate(w) {
     var kg = state.profile.weight;
-    if (w.type === 'strength') {
-      return metKcal(STRENGTH_MET[w.level] || 5, w.minutes, kg);
+    if (w.type === 'strength') return metKcal(STRENGTH_MET[w.level] || 5, w.minutes, kg);
+    var m = MACHINES[w.machine] || MACHINES.treadmill;
+    if (m.acsm && w.speed > 0) {
+      return Math.max(acsmKcal(w.speed, w.incline, w.minutes, kg), metKcal(2.5, w.minutes, kg));
     }
-    var m = MACHINES[w.machine] || MACHINES.other;
-    if (m.acsm) {
-      var kcal = acsmKcal(w.speed, w.incline, w.minutes, kg);
-      // 速度极慢时 ACSM 会低估，用 2.5 MET 作地板值
-      return Math.max(kcal, metKcal(2.5, w.minutes, kg));
-    }
+    if (m.acsm) return metKcal(4.0, w.minutes, kg) * (w.speed > 0 ? 1 : 0.55);
     return metKcal(m.met, w.minutes, kg);
   }
 
-  function entryKcal(w) { return round(w.kcal || 0); }
-
-  /* ---------------- 渲染：头部 ---------------- */
+  /* ---------------- 头部 ---------------- */
   function renderHeader() {
-    var d = new Date();
-    $('#dateLabel').textContent = d.getFullYear() + '年' + (d.getMonth() + 1) + '月' + d.getDate() +
-      '日 周' + WEEK_CN[d.getDay()];
+    var u = ui();
+    var isThisWeek = u.weekStart === mondayOf(today());
+    $('#subtitle').textContent = friendlyDate(u.selDate) + ' · ' +
+      (isThisWeek ? '本周' : '这周') + '已练 ' + weekCount(u.weekStart) + ' 次';
     var st = streak();
-    $('#streakPill').textContent = st > 0 ? '连续 ' + st + ' 天' : '还没开始';
+    $('#streakPill').textContent = st > 0 ? '连续 ' + st + ' 天' : '开始打卡';
   }
 
   function streak() {
@@ -158,346 +152,171 @@
     return n;
   }
 
-  /* ---------------- 渲染：今日 ---------------- */
-  function renderToday() {
-    var t = today();
-    var list = state.workouts.filter(function (w) { return w.date === t; });
-    var kcal = list.reduce(function (s, w) { return s + entryKcal(w); }, 0);
-    var mins = list.reduce(function (s, w) { return s + num(w.minutes); }, 0);
-
-    $('#todayKcal').textContent = kcal.toLocaleString('en-US');
-    $('#todayCount').textContent = list.length + ' 项';
-    $('#todayMin').textContent = round(mins);
-    $('#todayTdee').textContent = round(tdee()).toLocaleString('en-US');
-    renderWeek();
+  function weekCount(mon) {
+    var d = {};
+    state.workouts.forEach(function (w) { if (w.date >= mon && w.date <= addDays(mon, 6)) d[w.date] = 1; });
+    return Object.keys(d).length;
   }
 
-  function mondayOf(d) {
-    var x = new Date(d.getTime());
-    var wd = (x.getDay() + 6) % 7; // 周一 = 0
-    x.setDate(x.getDate() - wd);
-    return ymd(x);
-  }
-
+  /* ---------------- 周打卡 ---------------- */
   function renderWeek() {
-    var mon = mondayOf(new Date());
-    var t = today();
-    var max = 1, sums = [];
+    var u = ui();
+    var mon = u.weekStart;
+    var grid = $('#weekGrid');
+    var todayStr = today();
+    var html = '';
+    var totalKcal = 0, count = 0;
+
     for (var i = 0; i < 7; i++) {
       var day = addDays(mon, i);
-      var k = state.workouts.filter(function (w) { return w.date === day; })
-        .reduce(function (s, w) { return s + entryKcal(w); }, 0);
-      sums.push({ day: day, kcal: k });
-      if (k > max) max = k;
-    }
-    var html = sums.map(function (s, i) {
-      var h = Math.max(3, Math.round(s.kcal / max * 88));
-      var cls = s.kcal === 0 ? 'zero' : '';
-      var isToday = s.day === t ? ' today' : '';
-      return '<div class="wb' + isToday + '"><i class="' + cls + '" style="height:' + h + 'px"></i><span>' +
-        ['一', '二', '三', '四', '五', '六', '日'][i] + '</span></div>';
-    }).join('');
-    $('#weekBars').innerHTML = html;
+      var list = state.workouts.filter(function (w) { return w.date === day; });
+      var kcal = list.reduce(function (s, w) { return s + round(w.kcal || 0); }, 0);
+      var hasCardio = list.some(function (w) { return w.type !== 'strength'; });
+      var hasStrength = list.some(function (w) { return w.type === 'strength'; });
+      totalKcal += kcal;
+      if (list.length) count++;
 
-    var total = sums.reduce(function (s, x) { return s + x.kcal; }, 0);
-    var count = state.workouts.filter(function (w) {
-      return w.date >= mon && w.date <= addDays(mon, 6);
+      var cls = ['cell'];
+      if (list.length) cls.push('has');
+      if (day === todayStr) cls.push('today');
+      if (day === u.selDate) cls.push('sel');
+      if (day > todayStr) cls.push('future');
+
+      var marks = '';
+      if (hasCardio) marks += '<i class="dot cardio"></i>';
+      if (hasStrength) marks += '<i class="dot strength"></i>';
+
+      html += '<button class="' + cls.join(' ') + '" data-date="' + day + '">' +
+        '<span class="dow">' + WEEK_CN[parseYmd(day).getDay()] + '</span>' +
+        '<span class="dnum">' + parseYmd(day).getDate() + '</span>' +
+        '<span class="marks">' + marks + '</span>' +
+        '<span class="kcal">' + (kcal ? kcal : '') + '</span>' +
+        '</button>';
+    }
+    grid.innerHTML = html;
+
+    var a = parseYmd(mon), b = parseYmd(addDays(mon, 6));
+    $('#weekLabel').textContent = (a.getMonth() + 1) + '月' + a.getDate() + '日 - ' +
+      (b.getMonth() + 1) + '月' + b.getDate() + '日';
+    $('#weekStat').textContent = count + ' 天打卡 · ' + totalKcal.toLocaleString('en-US') + ' kcal';
+
+    $$('.cell', grid).forEach(function (el) {
+      el.addEventListener('click', function () {
+        ui().selDate = el.getAttribute('data-date');
+        renderWeek(); renderDay(); renderHeader();
+      });
     });
-    var mins = count.reduce(function (s, w) { return s + num(w.minutes); }, 0);
-    $('#weekCount').textContent = count.length;
-    $('#weekKcal').textContent = total.toLocaleString('en-US');
-    $('#weekMin').textContent = round(mins);
-    $('#weekRange').textContent = (parseYmd(mon).getMonth() + 1) + '/' + parseYmd(mon).getDate() +
-      ' - ' + (parseYmd(addDays(mon, 6)).getMonth() + 1) + '/' + parseYmd(addDays(mon, 6)).getDate();
   }
 
-  /* ---------------- 渲染：记录流 ---------------- */
-  function renderFeed() {
-    var box = $('#feed');
-    if (!state.workouts.length) {
-      box.innerHTML = '<p class="empty">还没有训练记录<br /><span class="small">点右上角「＋」开始记录</span></p>';
-      $('#emptyHint').textContent = '点右上角「＋」开始记录';
+  /* ---------------- 当天列表 ---------------- */
+  function renderDay() {
+    var u = ui();
+    var list = state.workouts.filter(function (w) { return w.date === u.selDate; })
+      .sort(function (a, b) { return (a.createdAt || 0) - (b.createdAt || 0); });
+
+    var d = parseYmd(u.selDate);
+    $('#dayTitle').textContent = (d.getMonth() + 1) + '月' + d.getDate() + '日 周' + WEEK_CN[d.getDay()];
+    var total = list.reduce(function (s, w) { return s + round(w.kcal || 0); }, 0);
+    $('#dayStat').textContent = list.length ? list.length + ' 项 · ' + total + ' kcal' : '没有记录';
+
+    var box = $('#dayList');
+    if (!list.length) {
+      box.innerHTML = '<p class="empty">这天还没练<br /><span class="small">点下面按钮补记</span></p>';
       return;
     }
-    $('#emptyHint').textContent = '共 ' + state.workouts.length + ' 条';
-
-    var groups = {};
-    state.workouts.slice().sort(function (a, b) {
-      return b.date === a.date ? (b.createdAt || 0) - (a.createdAt || 0) : (a.date < b.date ? 1 : -1);
-    }).forEach(function (w) {
-      (groups[w.date] = groups[w.date] || []).push(w);
-    });
-
-    var dates = Object.keys(groups).sort().reverse();
-    var html = dates.slice(0, 40).map(function (d) {
-      var items = groups[d];
-      var sum = items.reduce(function (s, w) { return s + entryKcal(w); }, 0);
-      var rows = items.map(entryHtml).join('');
-      return '<div class="day-group"><div class="day-label"><b>' + friendlyDate(d) +
-        '</b><span>' + items.length + ' 项 · ' + sum.toLocaleString('en-US') + ' kcal</span></div>' +
-        rows + '</div>';
-    }).join('');
-    box.innerHTML = html;
+    box.innerHTML = list.map(entryHtml).join('');
 
     $$('.entry', box).forEach(function (el) {
       el.addEventListener('click', function (e) {
-        var id = el.getAttribute('data-id');
         if (e.target.closest('[data-del]')) {
           e.stopPropagation();
-          removeWorkout(id);
+          removeWorkout(el.getAttribute('data-id'));
           return;
         }
-        openSheet('edit', id);
+        openSheet('edit', el.getAttribute('data-id'));
       });
     });
   }
 
   function entryHtml(w) {
-    var kcal = entryKcal(w);
-    var hrText = (w.hrKcal ? '<small>心率 ' + round(w.hrKcal) + '</small>' : '');
+    var kcal = round(w.kcal || 0);
     var ico, title, meta;
+
     if (w.type === 'strength') {
       ico = '🏋️';
-      title = escapeHtml(w.exercise || '力量训练') + ' ' + num(w.weight) + 'kg × ' + num(w.reps) + ' × ' + num(w.sets) + '组';
-      meta = [num(w.minutes) + ' 分钟', STRENGTH_NAME[w.level] + '强度', w.note].filter(Boolean).join(' · ');
-      return rowHtml(w, 'entry strength', ico, title, meta, kcal, hrText);
+      var moves = (w.moves && w.moves.length) ? w.moves.join(' · ') : (w.exercise || '力量训练');
+      title = moves;
+      var bits = [num(w.minutes) + ' 分钟', (LEVEL_CN[w.level] || '中') + '强度'];
+      if (w.weight && w.reps) bits.unshift(w.weight + 'kg × ' + w.reps + (w.sets ? ' × ' + w.sets + '组' : ''));
+      if (w.note) bits.push(w.note);
+      meta = bits.join(' · ');
+    } else {
+      var m = MACHINES[w.machine] || MACHINES.treadmill;
+      ico = m.emoji;
+      title = m.name;
+      var b = [];
+      if (m.incline && num(w.incline) > 0) b.push('坡度 ' + num(w.incline) + '%');
+      if (m.speed && num(w.speed) > 0) b.push('速度 ' + num(w.speed));
+      b.push(num(w.minutes) + ' 分钟');
+      if (w.hr) b.push('心率 ' + num(w.hr));
+      if (w.note) b.push(w.note);
+      meta = b.join(' · ');
     }
-    var m = MACHINES[w.machine] || MACHINES.other;
-    ico = m.emoji;
-    title = m.name;
-    var bits = [];
-    if (m.incline && num(w.incline) > 0) bits.push('坡度 ' + num(w.incline) + '%');
-    if (m.speed && num(w.speed) > 0) bits.push('速度 ' + num(w.speed) + ' km/h');
-    bits.push(num(w.minutes) + ' 分钟');
-    if (w.hr) bits.push('心率 ' + num(w.hr));
-    if (w.note) bits.push(w.note);
-    meta = bits.join(' · ');
-    return rowHtml(w, 'entry', ico, title, meta, kcal, hrText);
-  }
 
-  function rowHtml(w, cls, ico, title, meta, kcal, hrText) {
-    return '<div class="' + cls + '" data-id="' + w.id + '" data-type="' + w.type + '">' +
+    return '<div class="entry ' + (w.type === 'strength' ? 'strength' : '') + '" data-id="' + w.id + '">' +
       '<div class="ico">' + ico + '</div>' +
-      '<div class="body"><div class="title">' + title + '</div><div class="meta">' + escapeHtml(meta) + '</div></div>' +
-      '<div class="kcal"><b>' + kcal + '</b><small>kcal</small>' + hrText + '</div>' +
-      '<button class="del" data-del="1" title="删除">×</button>' +
+      '<div class="body"><div class="title">' + esc(title) + '</div><div class="meta">' + esc(meta) + '</div></div>' +
+      '<div class="kcal"><b>' + kcal + '</b><small>kcal</small></div>' +
+      '<button class="del" data-del="1" aria-label="删除">×</button>' +
       '</div>';
   }
 
-  function escapeHtml(s) {
-    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
-      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
-    });
+  function esc(s) {
+    return String(s === undefined || s === null ? '' : s)
+      .replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; });
   }
 
   function removeWorkout(id) {
-    var w = state.workouts.filter(function (x) { return x.id === id; })[0];
-    if (!w) return;
-    if (!confirm('删除这条训练记录？')) return;
+    if (!confirm('删除这条记录？')) return;
     state.workouts = state.workouts.filter(function (x) { return x.id !== id; });
     save(); renderAll(); toast('已删除');
   }
 
-  /* ---------------- 渲染：趋势 ---------------- */
-  function renderTrend() {
-    renderKcalChart();
-    renderWeightChart();
-    renderKpi();
-  }
-
-  function renderKcalChart() {
-    var box = $('#kcalChart');
-    var days = [];
-    var total = 0, active = 0;
-    for (var i = 6; i >= 0; i--) {
-      var d = addDays(today(), -i);
-      var k = state.workouts.filter(function (w) { return w.date === d; })
-        .reduce(function (s, w) { return s + entryKcal(w); }, 0);
-      days.push({ d: d, k: k });
-      total += k;
-      if (k > 0) active++;
-    }
-    if (!total) {
-      box.innerHTML = '<p class="empty">还没有记录</p>';
-      $('#burn7Note').textContent = '—';
-      return;
-    }
-    $('#burn7Note').textContent = '7 天合计 ' + total.toLocaleString('en-US') + ' kcal · ' + active + ' 天有训练';
-
-    var W = 640, H = 190, padL = 34, padB = 26, padT = 12;
-    var max = Math.max.apply(null, days.map(function (x) { return x.k; }).concat([1]));
-    max = Math.ceil(max / 100) * 100;
-    var bw = (W - padL - 10) / 7;
-
-    var bars = days.map(function (x, i) {
-      var h = (H - padB - padT) * (x.k / max);
-      var x0 = padL + i * bw + bw * 0.18;
-      var w0 = bw * 0.64;
-      var y0 = H - padB - h;
-      var color = x.d === today() ? '#7ff0c8' : '#35d6a4';
-      var label = (parseYmd(x.d).getMonth() + 1) + '/' + parseYmd(x.d).getDate();
-      return '<rect x="' + x0 + '" y="' + y0 + '" width="' + w0 + '" height="' + Math.max(2, h) +
-        '" rx="5" fill="' + color + '" opacity="' + (x.k ? 0.92 : 0.16) + '"></rect>' +
-        (x.k ? '<text x="' + (x0 + w0 / 2) + '" y="' + (y0 - 7) + '" text-anchor="middle" fill="#8d9ab1">' +
-          Math.round(x.k) + '</text>' : '') +
-        '<text x="' + (x0 + w0 / 2) + '" y="' + (H - 8) + '" text-anchor="middle">' + label + '</text>';
-    }).join('');
-
-    var grid = [0, 0.5, 1].map(function (p) {
-      var y = padT + (H - padB - padT) * (1 - p);
-      return '<line x1="' + padL + '" y1="' + y + '" x2="' + (W - 6) + '" y2="' + y +
-        '" stroke="#1e2836" stroke-width="1"></line>' +
-        '<text x="' + (padL - 6) + '" y="' + (y + 3) + '" text-anchor="end">' + Math.round(max * p) + '</text>';
-    }).join('');
-
-    box.innerHTML = '<svg viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none" role="img">' +
-      grid + bars + '</svg>';
-  }
-
-  function renderWeightChart() {
-    var box = $('#weightChart');
-    var pts = state.weights.slice().sort(function (a, b) { return a.date < b.date ? -1 : 1; });
-    var p = state.profile;
-
-    if (pts.length < 2) {
-      box.innerHTML = '<p class="empty">' + (pts.length ? '再记一次体重就能看到趋势' : '在「我的」里填一次体重就能看到曲线') + '</p>';
-      $('#weightNote').textContent = pts.length ? '当前 ' + p.weight + ' kg' : '—';
-      return;
-    }
-
-    var recent = pts.slice(-30);
-    var vals = recent.map(function (x) { return x.kg; });
-    var min = Math.min.apply(null, vals), max = Math.max.apply(null, vals);
-    var span = Math.max(0.5, max - min);
-    min -= span * 0.25; max += span * 0.25;
-
-    var W = 640, H = 200, padL = 40, padR = 14, padT = 16, padB = 26;
-    var n = recent.length;
-    var xAt = function (i) { return padL + (W - padL - padR) * (n === 1 ? 0.5 : i / (n - 1)); };
-    var yAt = function (v) { return padT + (H - padT - padB) * (1 - (v - min) / (max - min)); };
-
-    var path = recent.map(function (x, i) { return (i ? 'L' : 'M') + xAt(i).toFixed(1) + ' ' + yAt(x.kg).toFixed(1); }).join(' ');
-    var area = path + ' L' + xAt(n - 1).toFixed(1) + ' ' + (H - padB) + ' L' + xAt(0).toFixed(1) + ' ' + (H - padB) + ' Z';
-
-    var grid = [0, 0.5, 1].map(function (q) {
-      var v = min + (max - min) * q;
-      var y = yAt(v);
-      return '<line x1="' + padL + '" y1="' + y + '" x2="' + (W - padR) + '" y2="' + y +
-        '" stroke="#1e2836"></line><text x="' + (padL - 6) + '" y="' + (y + 3) + '" text-anchor="end">' +
-        v.toFixed(1) + '</text>';
-    }).join('');
-
-    var dots = recent.map(function (x, i) {
-      return '<circle cx="' + xAt(i) + '" cy="' + yAt(x.kg) + '" r="3" fill="#5b8cff"></circle>';
-    }).join('');
-
-    var first = recent[0], last = recent[n - 1];
-    var delta = last.kg - first.kg;
-    var days = Math.max(1, Math.round((parseYmd(last.date) - parseYmd(first.date)) / 86400000));
-    var perWeek = delta / days * 7;
-    $('#weightNote').textContent = (delta >= 0 ? '+' : '') + delta.toFixed(1) + ' kg / ' + days + ' 天（' +
-      (perWeek >= 0 ? '+' : '') + perWeek.toFixed(2) + ' kg/周）';
-
-    box.innerHTML = '<svg viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none" role="img">' +
-      grid +
-      '<defs><linearGradient id="wg" x1="0" y1="0" x2="0" y2="1">' +
-      '<stop offset="0%" stop-color="#5b8cff" stop-opacity=".28"></stop>' +
-      '<stop offset="100%" stop-color="#5b8cff" stop-opacity="0"></stop></linearGradient></defs>' +
-      '<path d="' + area + '" fill="url(#wg)"></path>' +
-      '<path d="' + path + '" fill="none" stroke="#5b8cff" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"></path>' +
-      dots +
-      '<text x="' + xAt(0) + '" y="' + (H - 6) + '" text-anchor="start">' + friendlyShort(first.date) + '</text>' +
-      '<text x="' + xAt(n - 1) + '" y="' + (H - 6) + '" text-anchor="end">' + friendlyShort(last.date) + '</text>' +
-      '</svg>';
-  }
-
-  function friendlyShort(s) {
-    var d = parseYmd(s);
-    return (d.getMonth() + 1) + '/' + d.getDate();
-  }
-
-  function renderKpi() {
-    var ws = state.workouts;
-    var totalKcal = ws.reduce(function (s, w) { return s + entryKcal(w); }, 0);
-    var totalMin = ws.reduce(function (s, w) { return s + num(w.minutes); }, 0);
-    var days = {};
-    ws.forEach(function (w) { days[w.date] = 1; });
-    var dayCount = Object.keys(days).length;
-    var avg = ws.length ? totalKcal / ws.length : 0;
-    var maxOne = ws.reduce(function (m, w) { return Math.max(m, entryKcal(w)); }, 0);
-
-    var cells = [
-      ['总次数', ws.length, '次'],
-      ['总消耗', totalKcal.toLocaleString('en-US'), 'kcal'],
-      ['总时长', (totalMin / 60).toFixed(1), '小时'],
-      ['平均每次', round(avg), 'kcal'],
-      ['单次最高', maxOne, 'kcal'],
-      ['打卡天数', dayCount, '天']
-    ];
-    $('#kpiGrid').innerHTML = cells.map(function (c) {
-      return '<div class="kpi"><span>' + c[0] + '</span><b>' + c[1] + '</b><small>' + c[2] + '</small></div>';
-    }).join('');
-  }
-
-  /* ---------------- 渲染：我的 ---------------- */
-  function renderProfile() {
-    var p = state.profile;
-    $('#pSex').value = p.sex;
-    $('#pAge').value = p.age;
-    $('#pHeight').value = p.height;
-    $('#pWeight').value = p.weight;
-
-    $('#statBmr').textContent = round(bmr()).toLocaleString('en-US');
-    $('#statTdee').textContent = round(tdee()).toLocaleString('en-US');
-    var b = bmi();
-    $('#statBmi').textContent = b ? b.toFixed(1) : '—';
-  }
-
-  function renderAll() {
-    renderHeader();
-    renderToday();
-    renderFeed();
-    renderTrend();
-    renderProfile();
-  }
-
-  /* ---------------- 弹窗表单 ---------------- */
+  /* ---------------- 弹窗 ---------------- */
   var sheet = $('#sheet');
-  var currentType = 'cardio';
-  var editingId = null;
+  var form = { type: 'cardio', machine: 'treadmill', minutes: 40, moves: [], level: 'mid', editing: null, date: null };
 
   function openSheet(mode, id) {
-    editingId = id || null;
-    var w = null;
-    if (id) w = state.workouts.filter(function (x) { return x.id === id; })[0];
+    var u = ui();
+    form.editing = id || null;
+    form.date = u.selDate;
 
-    $('#sheetTitle').textContent = id ? '编辑记录' : '记一次训练';
-    setType(w ? w.type : currentType);
-
+    var w = id ? state.workouts.filter(function (x) { return x.id === id; })[0] : null;
     if (w) {
-      if (w.type === 'strength') {
-        $('#sName').value = w.exercise || '';
-        $('#sWeight').value = num(w.weight);
-        $('#sReps').value = num(w.reps, 10);
-        $('#sSets').value = num(w.sets, 3);
-        $('#sMinutes').value = num(w.minutes, 15);
-        $('#sLevel').value = w.level || 'mid';
-      } else {
-        $('#cMachine').value = w.machine || 'treadmill';
-        $('#cIncline').value = num(w.incline);
-        $('#cSpeed').value = num(w.speed, 6);
-        $('#cMinutes').value = num(w.minutes, 30);
-        $('#cHr').value = w.hr || '';
-      }
-      $('#wNote').value = w.note || '';
+      form.type = w.type === 'strength' ? 'strength' : 'cardio';
+      form.date = w.date;
+      form.minutes = num(w.minutes, 40);
+      form.machine = w.machine || 'treadmill';
+      form.moves = (w.moves || []).slice();
+      form.level = w.level || 'mid';
     } else {
-      $('#cMinutes').value = 30;
-      $('#cHr').value = '';
-      $('#wNote').value = '';
-      $('#sMinutes').value = 15;
+      form.type = 'cardio';
+      form.minutes = 40;
+      form.moves = [];
+      form.level = 'mid';
     }
 
-    syncMachineFields();
+    $('#sheetTitle').textContent = id ? '编辑记录' : '记一次训练';
+    $('#wDate').value = form.date;
+    $('#wNote').value = (w && w.note) || '';
+    $('#cIncline').value = w && w.type !== 'strength' && num(w.incline) ? w.incline : '';
+    $('#cSpeed').value = w && w.type !== 'strength' && num(w.speed) ? w.speed : '';
+    $('#cHr').value = (w && w.hr) || '';
+    $('#cMinutes').value = '';
+    $('#sMinutes').value = '';
+
+    setType(form.type);
+    renderChips();
     updateEstimate();
     sheet.hidden = false;
     document.body.style.overflow = 'hidden';
@@ -506,115 +325,293 @@
   function closeSheet() {
     sheet.hidden = true;
     document.body.style.overflow = '';
-    editingId = null;
+    form.editing = null;
   }
 
   function setType(t) {
-    currentType = t;
-    $$('.seg-btn').forEach(function (b) { b.classList.toggle('on', b.getAttribute('data-type') === t); });
+    form.type = t;
+    $$('#typeSeg .seg-btn').forEach(function (b) { b.classList.toggle('on', b.getAttribute('data-type') === t); });
     $('#cardioFields').hidden = t !== 'cardio';
     $('#strengthFields').hidden = t !== 'strength';
+    $('#hrRow').style.display = t === 'cardio' ? '' : 'none';
   }
 
-  function syncMachineFields() {
-    var m = MACHINES[$('#cMachine').value] || MACHINES.other;
-    $('#inclineField').style.display = m.incline ? '' : 'none';
-    $('#speedField').style.display = m.speed ? '' : 'none';
+  function renderChips() {
+    // 器械
+    $('#machineChips').innerHTML = MACHINE_ORDER.map(function (k) {
+      var m = MACHINES[k];
+      return '<button type="button" class="chip' + (form.machine === k ? ' on' : '') + '" data-machine="' + k + '">' +
+        m.emoji + ' ' + m.name + '</button>';
+    }).join('');
+
+    // 时长
+    var dur = function (prefix) {
+      return DURATIONS.map(function (n) {
+        return '<button type="button" class="chip' + (form.minutes === n ? ' on' : '') + '" data-dur="' + n + '">' + n + '</button>';
+      }).join('');
+    };
+    $('#cDurChips').innerHTML = dur();
+    $('#sDurChips').innerHTML = dur();
+
+    // 动作
+    $('#moveChips').innerHTML = MOVES.map(function (n) {
+      return '<button type="button" class="chip' + (form.moves.indexOf(n) >= 0 ? ' on' : '') + '" data-move="' + n + '">' + n + '</button>';
+    }).join('');
+
+    // 强度
+    $$('#levelSeg .seg-btn').forEach(function (b) {
+      b.classList.toggle('on', b.getAttribute('data-level') === form.level);
+    });
   }
 
-  function readCardio() {
-    return {
+  function currentMinutes() {
+    var typed = form.type === 'cardio' ? num($('#cMinutes').value) : num($('#sMinutes').value);
+    return typed > 0 ? typed : form.minutes;
+  }
+
+  function readForm() {
+    var base = { minutes: currentMinutes(), note: $('#wNote').value.trim(), date: $('#wDate').value || form.date };
+    if (form.type === 'strength') {
+      return Object.assign(base, {
+        type: 'strength',
+        moves: form.moves.slice(),
+        level: form.level
+      });
+    }
+    return Object.assign(base, {
       type: 'cardio',
-      machine: $('#cMachine').value,
+      machine: form.machine,
       incline: num($('#cIncline').value),
       speed: num($('#cSpeed').value),
-      minutes: num($('#cMinutes').value),
-      hr: num($('#cHr').value) || null,
-      note: $('#wNote').value.trim()
-    };
-  }
-
-  function readStrength() {
-    return {
-      type: 'strength',
-      exercise: ($('#sName').value || '').trim(),
-      weight: num($('#sWeight').value),
-      reps: num($('#sReps').value),
-      sets: num($('#sSets').value),
-      minutes: num($('#sMinutes').value),
-      level: $('#sLevel').value,
-      note: $('#wNote').value.trim()
-    };
+      hr: num($('#cHr').value) || null
+    });
   }
 
   function updateEstimate() {
-    var w = currentType === 'cardio' ? readCardio() : readStrength();
-    var main = 0, hr = null, note = '';
+    var w = readForm();
+    var main = estimate(w);
+    var hr = null;
+    var note = '';
 
-    if (w.type === 'cardio') {
-      var m = MACHINES[w.machine] || MACHINES.other;
-      main = estimate(w);
-      if (m.acsm) {
-        note = 'ACSM 公式：VO₂ = 0.1×速度 + 1.8×速度×坡度 + 3.5，按体重 ' + state.profile.weight + ' kg 换算。';
-      } else {
-        note = m.name + '按 MET ' + m.met + ' 估算（' + state.profile.weight + ' kg）。';
-      }
-      if (w.hr) {
-        hr = keytelKcal(w.hr, w.minutes);
-        note += ' 心率公式已按 ' + w.hr + ' 次/分修正。';
-      }
+    if (w.type === 'strength') {
+      note = '力量按 MET ' + STRENGTH_MET[w.level] + '（' + LEVEL_CN[w.level] + '强度）× ' + w.minutes + ' 分钟估算，不含组间休息。';
+      if (!w.moves.length) note = '没选动作也能保存，之后想补可以再编辑。' + note;
     } else {
-      main = estimate(w);
-      note = '力量训练按 MET ' + (STRENGTH_MET[w.level] || 5) + '（' + STRENGTH_NAME[w.level] + '强度）× 有效时长估算，不含组间休息。';
-      if (!w.exercise) note += ' 建议填上动作名称。';
+      var m = MACHINES[w.machine];
+      if (m.acsm && w.speed > 0) {
+        note = m.name + '：ACSM 含坡度公式，坡度 ' + w.incline + '%、速度 ' + w.speed + ' km/h、' + w.minutes + ' 分钟。';
+      } else if (m.acsm) {
+        note = '填上速度后按 ACSM 公式精确计算；现在只能按平均强度粗估。';
+      } else {
+        note = m.name + '按 MET ' + m.met + ' 估算。';
+      }
+      if (w.hr) { hr = keytelKcal(w.hr, w.minutes); note += ' 已用心率 ' + w.hr + ' 交叉验证。'; }
     }
 
     $('#estMain').textContent = round(main);
-    $('#estHr').textContent = hr == null ? '—' : round(hr);
-    $('#estNote').textContent = note + ' 心率公式结果仅供参考，器械公式更贴近实际。';
-
-    if (hr != null && main > 0) {
-      var diff = Math.abs(hr - main) / main;
-      if (diff > 0.35) $('#estNote').textContent += ' 两者相差 ' + Math.round(diff * 100) + '%，建议检查心率或速度输入。';
-    }
+    $('#estHr').textContent = hr === null ? '—' : round(hr);
+    $('#estNote').textContent = note;
     return { main: main, hr: hr };
   }
 
   function submitForm(e) {
     e.preventDefault();
-    var w = currentType === 'cardio' ? readCardio() : readStrength();
-    if (w.type === 'cardio' && (!w.minutes || w.minutes <= 0)) return toast('请填训练时长');
-    if (w.type === 'strength' && !w.exercise) return toast('请填动作名称');
-    if (w.type === 'strength' && w.minutes <= 0) return toast('请填有效时长');
+    var w = readForm();
+    if (!w.minutes || w.minutes <= 0) return toast('请选择或填写时长');
 
     var est = updateEstimate();
     w.kcal = round(est.main);
-    w.hrKcal = est.hr == null ? null : round(est.hr);
-    w.date = editingId ? (state.workouts.filter(function (x) { return x.id === editingId; })[0] || {}).date || today() : today();
-    w.createdAt = editingId ? (state.workouts.filter(function (x) { return x.id === editingId; })[0] || {}).createdAt || Date.now() : Date.now();
+    w.hrKcal = est.hr === null ? null : round(est.hr);
+    w.date = w.date || form.date;
+    w.createdAt = form.editing ? (state.workouts.filter(function (x) { return x.id === form.editing; })[0] || {}).createdAt || Date.now() : Date.now();
 
-    if (editingId) {
-      state.workouts = state.workouts.map(function (x) { return x.id === editingId ? Object.assign({}, x, w, { id: editingId }) : x; });
+    if (form.editing) {
+      state.workouts = state.workouts.map(function (x) {
+        return x.id === form.editing ? Object.assign({}, x, w, { id: form.editing }) : x;
+      });
       toast('已更新');
     } else {
       w.id = uid();
       state.workouts.push(w);
       toast('已记录 ' + w.kcal + ' kcal');
     }
+
+    ui().selDate = w.date;
+    ui().weekStart = mondayOf(w.date);
     save(); closeSheet(); renderAll();
+  }
+
+  /* ---------------- 趋势 ---------------- */
+  function renderTrend() {
+    renderHeat();
+    renderKcalChart();
+    renderWeightChart();
+    renderKpi();
+  }
+
+  function renderHeat() {
+    var box = $('#heat');
+    var thisMon = mondayOf(today());
+    var weeks = [];
+    for (var i = 7; i >= 0; i--) weeks.push(addDays(thisMon, -7 * i));
+
+    var html = '';
+    var activeDays = 0, totalDays = 0;
+    weeks.forEach(function (mon) {
+      for (var j = 0; j < 7; j++) {
+        var day = addDays(mon, j);
+        if (day > today()) { html += '<div class="hc"></div>'; continue; }
+        totalDays++;
+        var list = state.workouts.filter(function (w) { return w.date === day; });
+        var hasC = list.some(function (w) { return w.type !== 'strength'; });
+        var hasS = list.some(function (w) { return w.type === 'strength'; });
+        var cls = ['hc'];
+        if (hasC && hasS) cls.push('both'); else if (hasC || hasS) cls.push('has');
+        if (day === today()) cls.push('today');
+        if (day === ui().selDate) cls.push('sel');
+        if (list.length) activeDays++;
+        html += '<div class="' + cls.join(' ') + '" title="' + day + '">' + parseYmd(day).getDate() + '</div>';
+      }
+    });
+    box.innerHTML = html;
+    var rate = totalDays ? Math.round(activeDays / totalDays * 100) : 0;
+    $('#streakNote').textContent = '近 8 周打卡 ' + activeDays + ' 天 · 打卡率 ' + rate + '%';
+  }
+
+  function renderKcalChart() {
+    var box = $('#kcalChart');
+    var days = [], total = 0, active = 0;
+    for (var i = 6; i >= 0; i--) {
+      var d = addDays(today(), -i);
+      var k = state.workouts.filter(function (w) { return w.date === d; })
+        .reduce(function (s, w) { return s + round(w.kcal || 0); }, 0);
+      days.push({ d: d, k: k });
+      total += k;
+      if (k > 0) active++;
+    }
+    if (!total) { box.innerHTML = '<p class="empty">还没有记录</p>'; $('#burn7Note').textContent = '—'; return; }
+    $('#burn7Note').textContent = '7 天合计 ' + total.toLocaleString('en-US') + ' kcal · ' + active + ' 天有训练';
+
+    var W = 640, H = 180, padL = 32, padB = 24, padT = 12;
+    var max = Math.max.apply(null, days.map(function (x) { return x.k; }).concat([1]));
+    max = Math.ceil(max / 100) * 100;
+    var bw = (W - padL - 10) / 7;
+    var bars = days.map(function (x, i) {
+      var h = (H - padB - padT) * (x.k / max);
+      var x0 = padL + i * bw + bw * 0.18, w0 = bw * 0.64;
+      var y0 = H - padB - h;
+      var label = (parseYmd(x.d).getMonth() + 1) + '/' + parseYmd(x.d).getDate();
+      return '<rect x="' + x0 + '" y="' + y0 + '" width="' + w0 + '" height="' + Math.max(2, h) +
+        '" rx="5" fill="' + (x.d === today() ? '#7ff0c8' : '#35d6a4') + '" opacity="' + (x.k ? .92 : .16) + '"></rect>' +
+        (x.k ? '<text x="' + (x0 + w0 / 2) + '" y="' + (y0 - 6) + '" text-anchor="middle" fill="#8d9ab1">' + Math.round(x.k) + '</text>' : '') +
+        '<text x="' + (x0 + w0 / 2) + '" y="' + (H - 7) + '" text-anchor="middle">' + label + '</text>';
+    }).join('');
+    var grid = [0, .5, 1].map(function (p) {
+      var y = padT + (H - padB - padT) * (1 - p);
+      return '<line x1="' + padL + '" y1="' + y + '" x2="' + (W - 6) + '" y2="' + y + '" stroke="#1e2836"></line>' +
+        '<text x="' + (padL - 6) + '" y="' + (y + 3) + '" text-anchor="end">' + Math.round(max * p) + '</text>';
+    }).join('');
+    box.innerHTML = '<svg viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none">' + grid + bars + '</svg>';
+  }
+
+  function renderWeightChart() {
+    var box = $('#weightChart');
+    var pts = state.weights.slice().sort(function (a, b) { return a.date < b.date ? -1 : 1; });
+    if (pts.length < 2) {
+      box.innerHTML = '<p class="empty">' + (pts.length ? '再记一次体重就能看到趋势' : '在「我的」里填一次体重就能看到曲线') + '</p>';
+      $('#weightNote').textContent = pts.length ? '当前 ' + state.profile.weight + ' kg' : '—';
+      return;
+    }
+    var recent = pts.slice(-30);
+    var vals = recent.map(function (x) { return x.kg; });
+    var min = Math.min.apply(null, vals), max = Math.max.apply(null, vals);
+    var span = Math.max(.5, max - min);
+    min -= span * .25; max += span * .25;
+
+    var W = 640, H = 190, padL = 38, padR = 12, padT = 14, padB = 24;
+    var n = recent.length;
+    var xAt = function (i) { return padL + (W - padL - padR) * (n === 1 ? .5 : i / (n - 1)); };
+    var yAt = function (v) { return padT + (H - padT - padB) * (1 - (v - min) / (max - min)); };
+    var path = recent.map(function (x, i) { return (i ? 'L' : 'M') + xAt(i).toFixed(1) + ' ' + yAt(x.kg).toFixed(1); }).join(' ');
+    var area = path + ' L' + xAt(n - 1).toFixed(1) + ' ' + (H - padB) + ' L' + xAt(0).toFixed(1) + ' ' + (H - padB) + ' Z';
+    var grid = [0, .5, 1].map(function (q) {
+      var v = min + (max - min) * q, y = yAt(v);
+      return '<line x1="' + padL + '" y1="' + y + '" x2="' + (W - padR) + '" y2="' + y + '" stroke="#1e2836"></line>' +
+        '<text x="' + (padL - 6) + '" y="' + (y + 3) + '" text-anchor="end">' + v.toFixed(1) + '</text>';
+    }).join('');
+    var dots = recent.map(function (x, i) {
+      return '<circle cx="' + xAt(i) + '" cy="' + yAt(x.kg) + '" r="2.8" fill="#5b8cff"></circle>';
+    }).join('');
+
+    var first = recent[0], last = recent[n - 1];
+    var delta = last.kg - first.kg;
+    var days = Math.max(1, Math.round((parseYmd(last.date) - parseYmd(first.date)) / 86400000));
+    $('#weightNote').textContent = (delta >= 0 ? '+' : '') + delta.toFixed(1) + ' kg / ' + days + ' 天（' +
+      (delta / days * 7 >= 0 ? '+' : '') + (delta / days * 7).toFixed(2) + ' kg/周）';
+
+    box.innerHTML = '<svg viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none">' +
+      '<defs><linearGradient id="wg" x1="0" y1="0" x2="0" y2="1">' +
+      '<stop offset="0%" stop-color="#5b8cff" stop-opacity=".26"></stop>' +
+      '<stop offset="100%" stop-color="#5b8cff" stop-opacity="0"></stop></linearGradient></defs>' +
+      grid +
+      '<path d="' + area + '" fill="url(#wg)"></path>' +
+      '<path d="' + path + '" fill="none" stroke="#5b8cff" stroke-width="2.2" stroke-linejoin="round"></path>' +
+      dots +
+      '<text x="' + xAt(0) + '" y="' + (H - 6) + '" text-anchor="start">' + (parseYmd(first.date).getMonth() + 1) + '/' + parseYmd(first.date).getDate() + '</text>' +
+      '<text x="' + xAt(n - 1) + '" y="' + (H - 6) + '" text-anchor="end">' + (parseYmd(last.date).getMonth() + 1) + '/' + parseYmd(last.date).getDate() + '</text>' +
+      '</svg>';
+  }
+
+  function renderKpi() {
+    var ws = state.workouts;
+    var totalKcal = ws.reduce(function (s, w) { return s + round(w.kcal || 0); }, 0);
+    var totalMin = ws.reduce(function (s, w) { return s + num(w.minutes); }, 0);
+    var days = {};
+    ws.forEach(function (w) { days[w.date] = 1; });
+    var dayCount = Object.keys(days).length;
+    var cells = [
+      ['总次数', ws.length, '次'],
+      ['打卡天数', dayCount, '天'],
+      ['总消耗', totalKcal.toLocaleString('en-US'), 'kcal'],
+      ['总时长', (totalMin / 60).toFixed(1), '小时'],
+      ['平均每次', ws.length ? round(totalKcal / ws.length) : 0, 'kcal'],
+      ['单次最高', ws.reduce(function (m, w) { return Math.max(m, round(w.kcal || 0)); }, 0), 'kcal']
+    ];
+    $('#kpiGrid').innerHTML = cells.map(function (c) {
+      return '<div class="kpi"><span>' + c[0] + '</span><b>' + c[1] + '</b><small>' + c[2] + '</small></div>';
+    }).join('');
+  }
+
+  /* ---------------- 我的 ---------------- */
+  function renderMe() {
+    var p = state.profile;
+    $('#pSex').value = p.sex;
+    $('#pAge').value = p.age;
+    $('#pHeight').value = p.height;
+    $('#pWeight').value = p.weight;
+    $('#statBmr').textContent = round(bmr()).toLocaleString('en-US');
+    $('#statTdee').textContent = round(tdee()).toLocaleString('en-US');
+    var b = bmi();
+    $('#statBmi').textContent = b ? b.toFixed(1) : '—';
+  }
+
+  function renderAll() {
+    renderHeader();
+    renderWeek();
+    renderDay();
+    renderTrend();
+    renderMe();
   }
 
   /* ---------------- 导入导出 ---------------- */
   function exportData() {
-    var data = JSON.stringify(state, null, 2);
-    var blob = new Blob([data], { type: 'application/json' });
+    var blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
     var a = document.createElement('a');
-    var d = new Date();
     a.href = URL.createObjectURL(blob);
-    a.download = 'fittrack-' + ymd(d) + '.json';
+    a.download = 'fittrack-' + ymd(new Date()) + '.json';
     a.click();
     setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000);
-    toast('已导出备份文件');
+    toast('已导出备份');
   }
 
   function importData(file) {
@@ -622,15 +619,14 @@
     reader.onload = function () {
       try {
         var s = JSON.parse(reader.result);
-        if (!s || !Array.isArray(s.workouts)) throw new Error('格式不对');
+        if (!s || !Array.isArray(s.workouts)) throw new Error('bad');
         if (!confirm('导入会覆盖当前 ' + state.workouts.length + ' 条记录，继续？')) return;
         state.profile = Object.assign({}, DEFAULT.profile, s.profile || {});
-        state.workouts = s.workouts || [];
+        state.workouts = s.workouts.map(normalize);
         state.weights = Array.isArray(s.weights) ? s.weights : [];
-        save(); renderAll(); toast('导入成功：' + state.workouts.length + ' 条记录');
-      } catch (err) {
-        toast('导入失败：文件不是有效备份');
-      }
+        state.ui = s.ui || {};
+        save(); renderAll(); toast('导入成功：' + state.workouts.length + ' 条');
+      } catch (e) { toast('导入失败：文件格式不对'); }
     };
     reader.readAsText(file);
   }
@@ -645,69 +641,99 @@
     toastTimer = setTimeout(function () { t.classList.remove('show'); }, 2200);
   }
 
-  /* ---------------- 事件绑定 ---------------- */
+  /* ---------------- 事件 ---------------- */
   function activateTab(name) {
     $$('.tab').forEach(function (x) { x.classList.toggle('active', x.getAttribute('data-tab') === name); });
     $$('.panel').forEach(function (p) { p.classList.toggle('active', p.id === 'panel-' + name); });
+    document.body.setAttribute('data-tab', name);
+  }
+
+  /* 聚焦即全选：手机上点一下就能直接覆盖，不用先删旧数字 */
+  function selectOnFocus(el) {
+    el.addEventListener('focus', function () {
+      setTimeout(function () { try { el.select(); } catch (e) {} }, 0);
+    });
   }
 
   function bind() {
     $$('.tab').forEach(function (b) {
       b.addEventListener('click', function () {
         activateTab(b.getAttribute('data-tab'));
-        if (history.replaceState) history.replaceState(null, '', '#' + b.getAttribute('data-tab'));
         window.scrollTo({ top: 0, behavior: 'smooth' });
       });
     });
 
-    $('#addBtn').addEventListener('click', function () { openSheet('new'); });
-
-    $$('[data-close]').forEach(function (el) {
-      el.addEventListener('click', closeSheet);
+    $('#prevWeek').addEventListener('click', function () { shiftWeek(-7); });
+    $('#nextWeek').addEventListener('click', function () { shiftWeek(7); });
+    $('#backToday').addEventListener('click', function () {
+      ui().selDate = today();
+      ui().weekStart = mondayOf(today());
+      renderAll();
     });
-    document.addEventListener('keydown', function (e) {
-      if (e.key === 'Escape' && !sheet.hidden) closeSheet();
-    });
 
-    $$('.seg-btn').forEach(function (b) {
+    $('#fab').addEventListener('click', function () { openSheet('new'); });
+    $('#addForDay').addEventListener('click', function () { openSheet('new'); });
+
+    $$('[data-close]').forEach(function (el) { el.addEventListener('click', closeSheet); });
+    document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && !sheet.hidden) closeSheet(); });
+
+    $$('#typeSeg .seg-btn').forEach(function (b) {
       b.addEventListener('click', function () {
         setType(b.getAttribute('data-type'));
         updateEstimate();
       });
     });
 
-    ['#cMachine', '#cIncline', '#cSpeed', '#cMinutes', '#cHr'].forEach(function (s) {
-      var el = $(s);
-      el.addEventListener('input', function () {
-        if (s === '#cMachine') syncMachineFields();
-        updateEstimate();
+    $$('#levelSeg .seg-btn').forEach(function (b) {
+      b.addEventListener('click', function () {
+        form.level = b.getAttribute('data-level');
+        renderChips(); updateEstimate();
       });
-      el.addEventListener('change', updateEstimate);
     });
-    ['#sName', '#sWeight', '#sReps', '#sSets', '#sMinutes', '#sLevel'].forEach(function (s) {
+
+    // 器械 / 时长 / 动作 chips（事件委托）
+    sheet.addEventListener('click', function (e) {
+      var t = e.target.closest('.chip');
+      if (!t) return;
+      if (t.hasAttribute('data-machine')) {
+        form.machine = t.getAttribute('data-machine');
+        renderChips(); updateEstimate();
+      } else if (t.hasAttribute('data-move')) {
+        var mv = t.getAttribute('data-move');
+        var i = form.moves.indexOf(mv);
+        if (i >= 0) form.moves.splice(i, 1); else form.moves.push(mv);
+        renderChips(); updateEstimate();
+      } else if (t.hasAttribute('data-dur')) {
+        form.minutes = num(t.getAttribute('data-dur'));
+        $('#cMinutes').value = '';
+        $('#sMinutes').value = '';
+        renderChips(); updateEstimate();
+      }
+    });
+
+    ['#cIncline', '#cSpeed', '#cHr', '#cMinutes', '#sMinutes', '#wNote'].forEach(function (s) {
       var el = $(s);
       el.addEventListener('input', updateEstimate);
-      el.addEventListener('change', updateEstimate);
+      selectOnFocus(el);
     });
+    $('#wDate').addEventListener('change', function () { form.date = $('#wDate').value; });
 
     $('#wForm').addEventListener('submit', submitForm);
 
-    // 身体数据
     ['#pSex', '#pAge', '#pHeight', '#pWeight'].forEach(function (s) {
-      $(s).addEventListener('change', function () {
+      var el = $(s);
+      el.addEventListener('change', function () {
         state.profile.sex = $('#pSex').value;
-        state.profile.age = clamp(num($('#pAge').value, 30), 12, 90);
-        state.profile.height = clamp(num($('#pHeight').value, 175), 120, 230);
-        state.profile.weight = clamp(num($('#pWeight').value, 70), 30, 250);
-
+        state.profile.age = num($('#pAge').value, 30);
+        state.profile.height = num($('#pHeight').value, 175);
+        state.profile.weight = num($('#pWeight').value, 70);
         var t = today();
-        var kg = state.profile.weight;
         var found = state.weights.filter(function (x) { return x.date === t; })[0];
-        if (found) found.kg = kg;
-        else state.weights.push({ date: t, kg: kg });
-
+        if (found) found.kg = state.profile.weight;
+        else state.weights.push({ date: t, kg: state.profile.weight });
         save(); renderAll();
       });
+      el.addEventListener('focus', function () { setTimeout(function () { try { el.select(); } catch (e) {} }, 0); });
     });
 
     $('#exportBtn').addEventListener('click', exportData);
@@ -718,68 +744,68 @@
       e.target.value = '';
     });
     $('#resetBtn').addEventListener('click', function () {
-      if (!confirm('确定清空全部训练和体重记录？此操作不可撤销。')) return;
-      state = JSON.parse(JSON.stringify(DEFAULT));
+      if (!confirm('清空全部记录？不可撤销。')) return;
+      state = clone(DEFAULT);
       save(); renderAll(); toast('已清空');
     });
+  }
 
-    // 器械下拉/动作建议
-    $('#exNames').innerHTML = EXERCISES.map(function (x) { return '<option value="' + x + '"></option>'; }).join('');
+  function shiftWeek(delta) {
+    var u = ui();
+    var selIdx = (parseYmd(u.selDate).getDay() + 6) % 7;
+    u.weekStart = addDays(u.weekStart, delta);
+    u.selDate = addDays(u.weekStart, selIdx);
+    renderAll();
   }
 
   /* ---------------- PWA ---------------- */
   function initPwa() {
     var el = $('#pwaState');
-    var standalone = window.matchMedia('(display-mode: standalone)').matches ||
-      window.navigator.standalone === true;
+    var standalone = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
     if (location.protocol === 'file:') {
-      el.textContent = '当前是本地文件模式，PWA 与离线缓存需通过网址（http/https）打开才生效。';
+      el.textContent = '本地文件模式，PWA 与离线缓存需要在网址下打开才生效。';
       return;
     }
-    if (standalone) {
-      el.textContent = '已作为独立应用运行。';
-    } else {
-      el.textContent = '按上面的步骤添加到主屏幕即可全屏使用。';
-    }
+    el.textContent = standalone ? '已作为独立应用运行。' : '添加到主屏幕后即可全屏、离线使用。';
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.register('sw.js').then(function () {
-        if (!standalone) el.textContent = '离线缓存已就绪，可添加到主屏幕。';
-      }).catch(function () { /* 忽略：file:// 或非安全上下文 */ });
+        if (!standalone) el.textContent = '离线缓存已就绪，可以添加到主屏幕。';
+      }).catch(function () {});
     }
   }
 
-  /* ---------------- 示例数据（预览用：?demo=1） ---------------- */
+  /* ---------------- 示例数据 ---------------- */
   function seedDemo() {
     if (state.workouts.length) return;
     var t = today();
-    var demo = [
-      { date: t, type: 'cardio', machine: 'treadmill', incline: 15, speed: 4, minutes: 50, hr: 130, note: '坡度走' },
-      { date: t, type: 'strength', exercise: '深蹲', weight: 60, reps: 8, sets: 4, minutes: 22, level: 'mid', note: '' },
-      { date: addDays(t, -1), type: 'cardio', machine: 'elliptical', incline: 0, speed: 0, minutes: 35, hr: 122, note: '' },
-      { date: addDays(t, -2), type: 'strength', exercise: '卧推', weight: 50, reps: 10, sets: 4, minutes: 25, level: 'mid', note: '最后一组吃力' },
-      { date: addDays(t, -3), type: 'cardio', machine: 'bike', incline: 0, speed: 0, minutes: 40, hr: 135, note: '' },
-      { date: addDays(t, -5), type: 'cardio', machine: 'incline-walk', incline: 10, speed: 5, minutes: 45, hr: 118, note: '' },
-      { date: addDays(t, -7), type: 'strength', exercise: '硬拉', weight: 80, reps: 6, sets: 4, minutes: 28, level: 'high', note: '' }
+    var rows = [
+      [0, 'cardio', 'treadmill', 15, 4, 50, 130],
+      [0, 'strength', null, 0, 0, 45, 0],
+      [-1, 'cardio', 'elliptical', 0, 0, 35, 122],
+      [-2, 'strength', null, 0, 0, 40, 0],
+      [-3, 'cardio', 'bike', 0, 0, 40, 135],
+      [-5, 'cardio', 'incline-walk', 10, 5, 45, 118],
+      [-6, 'strength', null, 0, 0, 30, 0],
+      [-7, 'cardio', 'treadmill', 12, 4.5, 45, 0]
     ];
-    demo.forEach(function (d, i) {
-      var est = 0;
-      if (d.type === 'cardio') {
-        var m = MACHINES[d.machine];
-        est = m.acsm ? acsmKcal(d.speed, d.incline, d.minutes, state.profile.weight)
-          : metKcal(m.met, d.minutes, state.profile.weight);
+    rows.forEach(function (r, i) {
+      var d = addDays(t, r[0]);
+      var w;
+      if (r[1] === 'strength') {
+        w = { type: 'strength', moves: i === 1 ? ['卧推', '推肩', '三头下压'] : ['深蹲', '腿举', '腿弯举'],
+          minutes: r[5], level: 'mid' };
       } else {
-        est = metKcal(STRENGTH_MET[d.level], d.minutes, state.profile.weight);
+        w = { type: 'cardio', machine: r[2], incline: r[3], speed: r[4], minutes: r[5], hr: r[6] || null };
       }
-      d.kcal = round(est);
-      d.hrKcal = d.hr ? round(keytelKcal(d.hr, d.minutes)) : null;
-      d.id = 'demo' + i;
-      d.createdAt = Date.now() - i * 1000;
+      w.date = d; w.id = 'demo' + i; w.createdAt = Date.now() - i * 1000;
+      w.kcal = round(estimate(w));
+      w.hrKcal = w.hr ? round(keytelKcal(w.hr, w.minutes)) : null;
+      state.workouts.push(w);
     });
-    state.workouts = demo;
     state.weights = [
       { date: addDays(t, -21), kg: state.profile.weight + 1.4 },
-      { date: addDays(t, -14), kg: state.profile.weight + 0.8 },
-      { date: addDays(t, -7), kg: state.profile.weight + 0.3 },
+      { date: addDays(t, -14), kg: state.profile.weight + .8 },
+      { date: addDays(t, -7), kg: state.profile.weight + .3 },
       { date: t, kg: state.profile.weight }
     ];
     save();
@@ -787,6 +813,7 @@
 
   /* ---------------- 启动 ---------------- */
   document.addEventListener('DOMContentLoaded', function () {
+    ui();
     if (/[?&]demo=1/.test(location.search)) seedDemo();
     if (!state.weights.length) {
       state.weights.push({ date: today(), kg: state.profile.weight });
@@ -794,9 +821,7 @@
     }
     bind();
     renderAll();
-    var h = (location.hash || '').replace('#', '');
-    if (h === 'trend' || h === 'me' || h === 'log') activateTab(h);
-    if (h === 'new') openSheet('new');
+    if (/[?&]demo=1/.test(location.search) && location.hash === '#new') openSheet('new');
     initPwa();
   });
 })();
