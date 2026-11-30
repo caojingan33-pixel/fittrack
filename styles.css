@@ -36,7 +36,12 @@ html, body {
 .app {
   max-width: 760px;
   margin: 0 auto;
-  padding: 22px 16px calc(96px + env(safe-area-inset-bottom));
+  padding-top: 14px;
+  padding-right: 16px;
+  padding-bottom: calc(96px + env(safe-area-inset-bottom));
+  padding-left: 16px;
+  /* 刘海屏/灵动岛：给状态栏让出高度，避免时间压住标题 */
+  padding-top: calc(env(safe-area-inset-top, 0px) + 14px);
 }
 
 /* ---------- 顶栏 ---------- */
@@ -488,6 +493,52 @@ body[data-tab="me"] .fab { display: none; }
 }
 .sheet-foot .primary-btn { flex: 1; }
 .sheet-foot .ghost-btn { min-width: 84px; }
+
+/* ---------- 月历 ---------- */
+.cal-dow {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 6px;
+  margin-bottom: 6px;
+  font-size: 10.5px;
+  color: var(--dim);
+  text-align: center;
+}
+
+.cal { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; }
+
+.cd {
+  aspect-ratio: 1;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, .022);
+  border: 1px solid transparent;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  font-size: 12.5px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  padding: 2px;
+}
+.cd.blank { background: transparent; }
+.cd.has {
+  background: linear-gradient(160deg, rgba(53, 214, 164, .28), rgba(53, 214, 164, .10));
+  border-color: rgba(53, 214, 164, .35);
+  color: #c9f7e6;
+  font-weight: 600;
+}
+.cd.both {
+  background: linear-gradient(160deg, rgba(91, 140, 255, .3), rgba(53, 214, 164, .22));
+  border-color: rgba(120, 170, 255, .45);
+  color: #dbe7ff;
+  font-weight: 600;
+}
+.cd.today { box-shadow: inset 0 0 0 1.5px #7ff0c8; }
+.cd.sel { border-color: #fff; }
+.cd .mc { font-size: 8.5px; color: rgba(255, 255, 255, .55); line-height: 1; }
+.cd.has .mc, .cd.both .mc { color: rgba(255, 255, 255, .75); }
 
 /* ---------- 趋势 ---------- */
 .heat { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }

@@ -70,36 +70,48 @@
 
     <!-- ================= 趋势 ================= -->
     <section class="panel" id="panel-trend">
-      <div class="grid-2">
-        <article class="card span-2">
-          <div class="card-head">
-            <h2>近 8 周打卡</h2>
-            <span class="muted" id="streakNote">—</span>
-          </div>
-          <div class="heat" id="heat"></div>
-        </article>
 
-        <article class="card span-2">
-          <div class="card-head">
-            <h2>近 7 天消耗</h2>
-            <span class="muted" id="burn7Note">—</span>
+      <article class="card">
+        <div class="week-head">
+          <button class="icon-btn" id="prevMonth" aria-label="上个月">‹</button>
+          <div class="week-title">
+            <b id="monthLabel">—</b>
+            <span id="monthStat">—</span>
           </div>
-          <div class="chart" id="kcalChart"><p class="empty">还没有记录</p></div>
-        </article>
+          <button class="icon-btn" id="nextMonth" aria-label="下个月">›</button>
+        </div>
+        <div class="cal-dow">
+          <span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span>六</span><span>日</span>
+        </div>
+        <div class="cal" id="cal"></div>
+        <div class="week-foot">
+          <span class="legend"><i class="dot cardio"></i>有氧</span>
+          <span class="legend"><i class="dot strength"></i>力量</span>
+          <button class="link-btn" id="backThisMonth">回到本月</button>
+        </div>
+      </article>
 
-        <article class="card span-2">
-          <div class="card-head">
-            <h2>体重</h2>
-            <span class="muted" id="weightNote">—</span>
-          </div>
-          <div class="chart" id="weightChart"><p class="empty">在「我的」里填一次体重就能看到曲线</p></div>
-        </article>
+      <article class="card">
+        <div class="card-head">
+          <h2>本月数据</h2>
+          <span class="muted" id="monthRange">—</span>
+        </div>
+        <div class="kpi-grid" id="monthKpi"></div>
+      </article>
 
-        <article class="card span-2">
-          <div class="card-head"><h2>累计</h2><span class="muted">全部记录</span></div>
-          <div class="kpi-grid" id="kpiGrid"></div>
-        </article>
-      </div>
+      <article class="card">
+        <div class="card-head">
+          <h2>体重</h2>
+          <span class="muted" id="weightNote">—</span>
+        </div>
+        <div class="chart" id="weightChart"><p class="empty">在「我的」里填一次体重就能看到曲线</p></div>
+      </article>
+
+      <article class="card">
+        <div class="card-head"><h2>累计</h2><span class="muted">全部记录</span></div>
+        <div class="kpi-grid" id="kpiGrid"></div>
+      </article>
+
     </section>
 
     <!-- ================= 我的 ================= -->

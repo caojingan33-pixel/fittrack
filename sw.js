@@ -1,5 +1,5 @@
 /* 健身日记 · 离线缓存 */
-var CACHE = 'fittrack-v4';
+var CACHE = 'fittrack-v5';
 var SHELL = [
   './',
   './index.html',

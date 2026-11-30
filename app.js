@@ -78,6 +78,7 @@
     state.ui = state.ui || {};
     if (!state.ui.selDate) state.ui.selDate = today();
     if (!state.ui.weekStart) state.ui.weekStart = mondayOf(state.ui.selDate);
+    if (!state.ui.month) state.ui.month = monthKey(new Date());
     return state.ui;
   }
 
@@ -438,80 +439,93 @@
 
     ui().selDate = w.date;
     ui().weekStart = mondayOf(w.date);
+    ui().month = w.date.slice(0, 7);
     save(); closeSheet(); renderAll();
   }
 
-  /* ---------------- 趋势 ---------------- */
+  /* ---------------- 趋势（按月） ---------------- */
+  function monthKey(d) { return d.getFullYear() + '-' + pad(d.getMonth() + 1); }
+
   function renderTrend() {
-    renderHeat();
-    renderKcalChart();
+    renderMonth();
+    renderMonthKpi();
     renderWeightChart();
     renderKpi();
   }
 
-  function renderHeat() {
-    var box = $('#heat');
-    var thisMon = mondayOf(today());
-    var weeks = [];
-    for (var i = 7; i >= 0; i--) weeks.push(addDays(thisMon, -7 * i));
+  function renderMonth() {
+    var mk = ui().month || monthKey(new Date());
+    var y = +mk.slice(0, 4), m = +mk.slice(5, 7) - 1;
+    var dim = new Date(y, m + 1, 0).getDate();
+    var lead = (new Date(y, m, 1).getDay() + 6) % 7;   // 周一起
+    var todayStr = today(), sel = ui().selDate;
 
-    var html = '';
-    var activeDays = 0, totalDays = 0;
-    weeks.forEach(function (mon) {
-      for (var j = 0; j < 7; j++) {
-        var day = addDays(mon, j);
-        if (day > today()) { html += '<div class="hc"></div>'; continue; }
-        totalDays++;
-        var list = state.workouts.filter(function (w) { return w.date === day; });
-        var hasC = list.some(function (w) { return w.type !== 'strength'; });
-        var hasS = list.some(function (w) { return w.type === 'strength'; });
-        var cls = ['hc'];
-        if (hasC && hasS) cls.push('both'); else if (hasC || hasS) cls.push('has');
-        if (day === today()) cls.push('today');
-        if (day === ui().selDate) cls.push('sel');
-        if (list.length) activeDays++;
-        html += '<div class="' + cls.join(' ') + '" title="' + day + '">' + parseYmd(day).getDate() + '</div>';
-      }
+    var cells = [];
+    for (var i = 0; i < lead; i++) cells.push(null);
+    for (var d = 1; d <= dim; d++) cells.push(d);
+    while (cells.length % 7) cells.push(null);
+
+    var totalKcal = 0, dayCount = 0, times = 0;
+    var html = cells.map(function (dd) {
+      if (dd === null) return '<div class="cd blank"></div>';
+      var ds = y + '-' + pad(m + 1) + '-' + pad(dd);
+      var list = state.workouts.filter(function (w) { return w.date === ds; });
+      var hasC = list.some(function (w) { return w.type !== 'strength'; });
+      var hasS = list.some(function (w) { return w.type === 'strength'; });
+      var kcal = list.reduce(function (s, w) { return s + round(w.kcal || 0); }, 0);
+      totalKcal += kcal; times += list.length;
+      if (list.length) dayCount++;
+
+      var cls = ['cd'];
+      if (hasC && hasS) cls.push('both');
+      else if (hasC || hasS) cls.push('has');
+      if (ds === todayStr) cls.push('today');
+      if (ds === sel) cls.push('sel');
+
+      return '<button class="' + cls.join(' ') + '" data-date="' + ds + '">' + dd +
+        (kcal ? '<span class="mc">' + kcal + '</span>' : '') + '</button>';
+    }).join('');
+
+    $('#cal').innerHTML = html;
+    $('#monthLabel').textContent = y + '年' + (m + 1) + '月';
+    $('#monthStat').textContent = dayCount + ' 天打卡 · ' + times + ' 次 · ' + totalKcal.toLocaleString('en-US') + ' kcal';
+    $('#monthRange').textContent = (m + 1) + '/1 - ' + (m + 1) + '/' + dim;
+
+    $$('#cal .cd[data-date]').forEach(function (el) {
+      el.addEventListener('click', function () {
+        var ds = el.getAttribute('data-date');
+        ui().selDate = ds;
+        ui().weekStart = mondayOf(ds);
+        activateTab('week');
+        renderAll();
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      });
     });
-    box.innerHTML = html;
-    var rate = totalDays ? Math.round(activeDays / totalDays * 100) : 0;
-    $('#streakNote').textContent = '近 8 周打卡 ' + activeDays + ' 天 · 打卡率 ' + rate + '%';
   }
 
-  function renderKcalChart() {
-    var box = $('#kcalChart');
-    var days = [], total = 0, active = 0;
-    for (var i = 6; i >= 0; i--) {
-      var d = addDays(today(), -i);
-      var k = state.workouts.filter(function (w) { return w.date === d; })
-        .reduce(function (s, w) { return s + round(w.kcal || 0); }, 0);
-      days.push({ d: d, k: k });
-      total += k;
-      if (k > 0) active++;
-    }
-    if (!total) { box.innerHTML = '<p class="empty">还没有记录</p>'; $('#burn7Note').textContent = '—'; return; }
-    $('#burn7Note').textContent = '7 天合计 ' + total.toLocaleString('en-US') + ' kcal · ' + active + ' 天有训练';
+  function renderMonthKpi() {
+    var mk = ui().month || monthKey(new Date());
+    var y = +mk.slice(0, 4), m = +mk.slice(5, 7) - 1;
+    var prefix = y + '-' + pad(m + 1);
+    var list = state.workouts.filter(function (w) { return w.date.indexOf(prefix) === 0; });
+    var totalKcal = list.reduce(function (s, w) { return s + round(w.kcal || 0); }, 0);
+    var totalMin = list.reduce(function (s, w) { return s + num(w.minutes); }, 0);
+    var days = {};
+    list.forEach(function (w) { days[w.date] = 1; });
+    var dayCount = Object.keys(days).length;
+    var weeks = Math.max(1, new Date(y, m + 1, 0).getDate() / 7);
 
-    var W = 640, H = 180, padL = 32, padB = 24, padT = 12;
-    var max = Math.max.apply(null, days.map(function (x) { return x.k; }).concat([1]));
-    max = Math.ceil(max / 100) * 100;
-    var bw = (W - padL - 10) / 7;
-    var bars = days.map(function (x, i) {
-      var h = (H - padB - padT) * (x.k / max);
-      var x0 = padL + i * bw + bw * 0.18, w0 = bw * 0.64;
-      var y0 = H - padB - h;
-      var label = (parseYmd(x.d).getMonth() + 1) + '/' + parseYmd(x.d).getDate();
-      return '<rect x="' + x0 + '" y="' + y0 + '" width="' + w0 + '" height="' + Math.max(2, h) +
-        '" rx="5" fill="' + (x.d === today() ? '#7ff0c8' : '#35d6a4') + '" opacity="' + (x.k ? .92 : .16) + '"></rect>' +
-        (x.k ? '<text x="' + (x0 + w0 / 2) + '" y="' + (y0 - 6) + '" text-anchor="middle" fill="#8d9ab1">' + Math.round(x.k) + '</text>' : '') +
-        '<text x="' + (x0 + w0 / 2) + '" y="' + (H - 7) + '" text-anchor="middle">' + label + '</text>';
+    var cells = [
+      ['打卡天数', dayCount, '天'],
+      ['训练次数', list.length, '次'],
+      ['总消耗', totalKcal.toLocaleString('en-US'), 'kcal'],
+      ['总时长', (totalMin / 60).toFixed(1), '小时'],
+      ['每周平均', (dayCount / weeks).toFixed(1), '天'],
+      ['平均每次', list.length ? round(totalKcal / list.length) : 0, 'kcal']
+    ];
+    $('#monthKpi').innerHTML = cells.map(function (c) {
+      return '<div class="kpi"><span>' + c[0] + '</span><b>' + c[1] + '</b><small>' + c[2] + '</small></div>';
     }).join('');
-    var grid = [0, .5, 1].map(function (p) {
-      var y = padT + (H - padB - padT) * (1 - p);
-      return '<line x1="' + padL + '" y1="' + y + '" x2="' + (W - 6) + '" y2="' + y + '" stroke="#1e2836"></line>' +
-        '<text x="' + (padL - 6) + '" y="' + (y + 3) + '" text-anchor="end">' + Math.round(max * p) + '</text>';
-    }).join('');
-    box.innerHTML = '<svg viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none">' + grid + bars + '</svg>';
   }
 
   function renderWeightChart() {
@@ -668,6 +682,14 @@
     $('#backToday').addEventListener('click', function () {
       ui().selDate = today();
       ui().weekStart = mondayOf(today());
+      ui().month = monthKey(new Date());
+      renderAll();
+    });
+
+    $('#prevMonth').addEventListener('click', function () { shiftMonth(-1); });
+    $('#nextMonth').addEventListener('click', function () { shiftMonth(1); });
+    $('#backThisMonth').addEventListener('click', function () {
+      ui().month = monthKey(new Date());
       renderAll();
     });
 
@@ -755,6 +777,15 @@
     var selIdx = (parseYmd(u.selDate).getDay() + 6) % 7;
     u.weekStart = addDays(u.weekStart, delta);
     u.selDate = addDays(u.weekStart, selIdx);
+    renderAll();
+  }
+
+  function shiftMonth(delta) {
+    var u = ui();
+    var mk = u.month || monthKey(new Date());
+    var y = +mk.slice(0, 4), m = +mk.slice(5, 7) - 1;
+    var d = new Date(y, m + delta, 1);
+    u.month = monthKey(d);
     renderAll();
   }
 
